@@ -293,10 +293,55 @@ def test_priorities_rank_cite_and_carry_lenses(tenants):
         assert [r['revenue_weighted']['value'] for r in out['rows']] == sorted((r['revenue_weighted']['value'] for r in out['rows']), reverse=True)
         pf = out['portfolio']
         assert pf['accounts'] == 3 and pf['by_lens'] == {'protect': 1, 'grow': 1} and pf['pending_approvals'] >= 1
+        assert pf['above_floor'] == 2 and pf['listed'] == len(out['listed']) == 2 and out['top_n'] == settings.get('priority', 'top_n')
         assert pf['revenue_total']['value'] == 2_700_000 and pf['revenue_in_protect_lens']['value'] == 1_200_000 and pf['revenue_in_grow_lens']['value'] == 900_000
         assert pf['exposure_weighted']['value'] == pytest.approx(nor['revenue_weighted']['value'])
         one = investment_priorities(cid, ids['NOR'])
         assert one['account_id'] == ids['NOR'] and len(one['rows']) == 1 and one['rows'][0]['risk_factor'] == nor['risk_factor']
+
+
+def test_priorities_totals_cover_every_account_above_the_floor_when_the_list_is_capped(tenants, monkeypatch):
+    """`listed` is the first top_n accounts above the floor; the lens counts and the dollar totals describe all of them, so
+    capping the list changes the list and nothing else. The ROI page prints listed, above-floor and scored counts together
+    (it once printed '10 / 30 listed' over a 30-row table beside 19 / 5 protect / grow), and they must reconcile."""
+    cid, ids = tenants['saas']
+    with app.app_context():
+        from roi import priorities, settings
+        full = priorities.investment_priorities(cid)
+        real = settings.get
+
+        def capped(*keys):
+            if keys == ('priority',):
+                return {**real(*keys), 'top_n': 1}
+            return 1 if keys == ('priority', 'top_n') else real(*keys)
+
+        monkeypatch.setattr(settings, 'get', capped)
+        small = priorities.investment_priorities(cid)
+        pf, pf_full = small['portfolio'], full['portfolio']
+        assert small['top_n'] == 1 and len(small['listed']) == pf['listed'] == 1 and pf_full['listed'] == 2
+        assert pf['accounts'] == 3 and pf['above_floor'] == pf_full['above_floor'] == 2
+        assert pf['above_floor'] == sum(pf['by_lens'].values())            # every account above the floor has exactly one lens
+        assert pf['by_lens'] == pf_full['by_lens'] == {'protect': 1, 'grow': 1}
+        for k in ('revenue_in_protect_lens', 'revenue_in_grow_lens', 'exposure_weighted', 'opportunity_weighted'):
+            assert pf[k]['value'] == pf_full[k]['value'] and 'above the list floor' in pf[k]['basis_chain'][0]
+
+
+def test_portfolio_rows_carry_the_open_intervention_count(tenants):
+    """The portfolio's 'Open interventions' column reads priority.open_interventions: plans in proposed, approved or sent.
+    It once rendered open_review_count (signals awaiting review), so every account showed 0 while plans were open."""
+    cid, ids = tenants['saas']
+    with app.app_context():
+        from journeys.read import list_journeys
+        from roi.priorities import OPEN_STATES
+        rows = {r['account_id']: r for r in list_journeys(cid)}
+        for aid in ids.values():
+            expected = Intervention.query.filter(Intervention.customer_id == cid, Intervention.account_id == aid,
+                                                 Intervention.state.in_(OPEN_STATES)).count()
+            assert rows[aid]['priority']['open_interventions'] == expected
+        assert rows[ids['ORC']]['priority']['open_interventions'] >= 1      # the expansion proposal waiting for approval
+        nor = Intervention.query.filter_by(customer_id=cid, account_id=ids['NOR'])
+        assert nor.filter_by(state='closed').count() >= 1                   # a closed plan is history, not open work
+        assert rows[ids['NOR']]['priority']['open_interventions'] == nor.count() - nor.filter_by(state='closed').count()
 
 
 def test_priorities_on_datacenter_use_its_own_taxonomy(tenants):

@@ -108,7 +108,7 @@ export default function Portfolio() {
                             : '—'}
                       </td>
                       <td className="px-4 py-3 text-slate-600">{row.priority?.lens ?? '—'}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.open_review_count}</td>
+                      <td className="px-4 py-3 text-slate-600">{row.priority?.open_interventions ?? '—'}</td>
                       <td className="px-4 py-3 text-right text-slate-900">{money(row.revenue)}</td>
                     </tr>
                   ))}

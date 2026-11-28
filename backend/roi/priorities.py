@@ -227,7 +227,8 @@ def compact(row: dict) -> dict:
     return {'lens': row['lens'], 'secondary_lens': row['secondary_lens'], 'risk_factor': row['risk_factor'], 'opportunity_factor': row['opportunity_factor'],
             'revenue_weighted': row['revenue_weighted']['value'], 'basis': row['revenue_weighted']['basis'],
             'addressable_weighted': row['addressable_weighted']['value'], 'headroom_factor': row['benchmark_headroom']['factor'],
-            'pending_approvals': row['pending_approvals'], 'cited_episodes': len(row['cites']['episode_ids'])}
+            'pending_approvals': row['pending_approvals'], 'open_interventions': len(row['open_interventions']),
+            'cited_episodes': len(row['cites']['episode_ids'])}
 
 
 # ── batched scoring ───────────────────────────────────────────────────
@@ -266,6 +267,7 @@ def investment_priorities(customer_id: int, account_id: Optional[int] = None) ->
     cfg = settings.get('priority')
     out = {'customer_id': int(customer_id), 'vertical': vertical, 'account_id': int(account_id) if account_id is not None else None,
            **origin_block(customer_id), 'weights': dict(cfg['weights']), 'list_floor': float(cfg['list_floor']),
+           'top_n': int(cfg['top_n']),
            'note': 'revenue_weighted = revenue × max(risk_factor, opportunity_factor); both factors are journey-derived with '
                    'weights from power_of_1.json. Rows are RANKED by addressable_weighted = revenue_weighted × the peer-headroom '
                    'multiplier (industry_benchmark nodes; a floored discount, never a boost, and 1.0 — no discount — where no '
@@ -276,19 +278,22 @@ def investment_priorities(customer_id: int, account_id: Optional[int] = None) ->
         return out
     rows = sorted(score_pairs(customer_id, vertical, pairs),
                   key=lambda r: (-r['addressable_weighted']['value'], -r['revenue_weighted']['value'], r['account_id']))
-    listed = [r for r in rows if r['priority_factor'] >= float(cfg['list_floor'])][:int(cfg['top_n'])]
+    # `above` is every account whose priority clears the floor; `listed` is the first top_n of those, in rank order.
+    # The lens counts and the dollar totals cover all of `above`, so a total never changes because the list is capped.
+    above = [r for r in rows if r['priority_factor'] >= float(cfg['list_floor'])]
+    listed = above[:int(cfg['top_n'])]
     total = sum(r['revenue']['value'] for r in rows)
-    protect = [r for r in rows if r['lens'] == LENS_PROTECT and r['priority_factor'] >= float(cfg['list_floor'])]
-    grow = [r for r in rows if r['lens'] == LENS_GROW and r['priority_factor'] >= float(cfg['list_floor'])]
+    protect = [r for r in above if r['lens'] == LENS_PROTECT]
+    grow = [r for r in above if r['lens'] == LENS_GROW]
     out.update({
         'status': 'ok', 'rows': rows, 'listed': listed,
         'portfolio': {
-            'accounts': len(rows), 'listed': len(listed),
+            'accounts': len(rows), 'above_floor': len(above), 'listed': len(listed),
             'revenue_total': money(total, 'derived', ['derived: sum of Account.revenue']),
-            'revenue_in_protect_lens': money(sum(r['revenue']['value'] for r in protect), 'derived', ['derived: revenue of listed protect accounts']),
-            'revenue_in_grow_lens': money(sum(r['revenue']['value'] for r in grow), 'derived', ['derived: revenue of listed grow accounts']),
-            'exposure_weighted': money(sum(r['revenue_weighted']['value'] for r in protect), 'derived', ['derived: Σ revenue × risk_factor over listed protect accounts']),
-            'opportunity_weighted': money(sum(r['revenue_weighted']['value'] for r in grow), 'derived', ['derived: Σ revenue × opportunity_factor over listed grow accounts']),
+            'revenue_in_protect_lens': money(sum(r['revenue']['value'] for r in protect), 'derived', ['derived: revenue of protect accounts above the list floor']),
+            'revenue_in_grow_lens': money(sum(r['revenue']['value'] for r in grow), 'derived', ['derived: revenue of grow accounts above the list floor']),
+            'exposure_weighted': money(sum(r['revenue_weighted']['value'] for r in protect), 'derived', ['derived: Σ revenue × risk_factor over protect accounts above the list floor']),
+            'opportunity_weighted': money(sum(r['revenue_weighted']['value'] for r in grow), 'derived', ['derived: Σ revenue × opportunity_factor over grow accounts above the list floor']),
             'by_lens': {LENS_PROTECT: len(protect), LENS_GROW: len(grow)},
             'pending_approvals': sum(r['pending_approvals'] for r in rows),
             'benchmark_coverage': {
