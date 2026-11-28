@@ -374,24 +374,39 @@ function ExposureTab({ data, labels }: { data: ExposureResponse | null; labels: 
 // ── Priorities ──────────────────────────────────────────────────────
 
 function PrioritiesTab({ data }: { data: PrioritiesResponse | null }) {
+  const [showAll, setShowAll] = useState(false)
   if (!data) return null
   if (data.status !== 'ok') {
     return <p className="text-sm text-slate-500">{data.hint ?? `No priorities available (${data.status}).`}</p>
   }
+  // The table shows the listed accounts, so it agrees with the "Accounts listed" tile. Every scored account is one
+  // click away (dimmed when it is not on the list), so nothing is hidden.
+  const p = data.portfolio
+  const listedIds = new Set(data.listed.map((r) => r.account_id))
+  const rows = showAll ? data.rows : data.listed
   return (
     <div>
       <OriginBanner synthetic={data.synthetic} disclosure={data.disclosure} />
       <p className="mb-4 text-xs text-slate-500">{data.note}</p>
 
-      {data.portfolio && (
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatTile label="Accounts listed" value={`${data.portfolio.listed} / ${data.portfolio.accounts}`} />
-          <StatTile label="Revenue total" money={data.portfolio.revenue_total} />
-          <StatTile label="Exposure-weighted (protect)" money={data.portfolio.exposure_weighted} />
-          <StatTile label="Opportunity-weighted (grow)" money={data.portfolio.opportunity_weighted} />
-          <StatTile label="Pending approvals" value={String(data.portfolio.pending_approvals)} />
-          <StatTile label="Protect / Grow" value={`${data.portfolio.by_lens.protect ?? 0} / ${data.portfolio.by_lens.grow ?? 0}`} />
-        </div>
+      {p && (
+        <>
+          <div className="mb-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <StatTile label="Accounts listed" value={`${p.listed} / ${p.accounts}`} />
+            <StatTile label="Revenue total" money={p.revenue_total} />
+            <StatTile label="Exposure-weighted (protect)" money={p.exposure_weighted} />
+            <StatTile label="Opportunity-weighted (grow)" money={p.opportunity_weighted} />
+            <StatTile label="Pending approvals" value={String(p.pending_approvals)} />
+            <StatTile label="Protect / Grow (above the cutoff)" value={`${p.by_lens.protect ?? 0} / ${p.by_lens.grow ?? 0}`} />
+          </div>
+          <p className="mb-6 text-xs text-slate-500">
+            {p.above_floor} of {p.accounts} accounts have a priority factor of at least {data.list_floor}; the list shows up to{' '}
+            {data.top_n} of them, in rank order.{' '}
+            {p.above_floor > p.listed
+              ? `The protect / grow counts and the exposure and opportunity totals cover all ${p.above_floor}, not only the ${p.listed} listed.`
+              : 'The protect / grow counts and the exposure and opportunity totals cover the same accounts.'}
+          </p>
+        </>
       )}
 
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
@@ -408,8 +423,15 @@ function PrioritiesTab({ data }: { data: PrioritiesResponse | null }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {data.rows.map((row) => (
-              <tr key={row.account_id} className="hover:bg-slate-50">
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={7} className="px-4 py-6 text-center text-sm text-slate-500">
+                  No account is above the cutoff yet.
+                </td>
+              </tr>
+            )}
+            {rows.map((row) => (
+              <tr key={row.account_id} className={`hover:bg-slate-50 ${listedIds.has(row.account_id) ? '' : 'opacity-60'}`}>
                 <td className="px-4 py-3 font-medium text-slate-900">{row.account_name}</td>
                 <td className="px-4 py-3">
                   {lensBadge(row.lens)}
@@ -427,6 +449,15 @@ function PrioritiesTab({ data }: { data: PrioritiesResponse | null }) {
           </tbody>
         </table>
       </div>
+      {data.rows.length > data.listed.length && (
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          className="mt-3 text-xs font-medium text-slate-700 underline underline-offset-2 hover:text-slate-900"
+        >
+          {showAll ? 'Show only the listed accounts' : `Show all ${data.rows.length} scored accounts`}
+        </button>
+      )}
     </div>
   )
 }

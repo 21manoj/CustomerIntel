@@ -32,6 +32,8 @@ export interface PriorityBlock {
   revenue_weighted: number
   basis: string
   pending_approvals: number
+  // plans in a proposed, approved or sent state
+  open_interventions: number
   cited_episodes: number
 }
 
@@ -650,6 +652,9 @@ export interface PriorityRow {
 
 export interface PrioritiesPortfolio {
   accounts: number
+  // accounts whose priority clears list_floor; `listed` is the top_n of them. The lens counts and the dollar
+  // totals below cover all of these, not only the listed ones.
+  above_floor: number
   listed: number
   revenue_total: Money
   revenue_in_protect_lens: Money
@@ -666,6 +671,7 @@ export type PrioritiesResponse = OriginBlock & {
   account_id: number | null
   weights: Record<string, number>
   list_floor: number
+  top_n: number
   note: string
   status: 'ok' | 'no_journeys' | string
   rows: PriorityRow[]

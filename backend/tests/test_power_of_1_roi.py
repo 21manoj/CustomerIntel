@@ -118,6 +118,38 @@ def tenants():
         db.drop_all()
 
 
+BIG_AT_RISK, BIG_EXPANDING, BIG_QUIET = 14, 6, 10        # thirty accounts, the size of the production showcase tenant
+
+
+def _big_book():
+    """accounts.csv and kpis.csv for thirty accounts: the first BIG_AT_RISK slide the way Northstar does with a renewal
+    inside 30 days, the next BIG_EXPANDING and the rest hold steady and renew far out."""
+    n = BIG_AT_RISK + BIG_EXPANDING + BIG_QUIET
+    accounts = ['source_account_id,account_name,industry,region,arr,renewal_date,primary_champion_name']
+    kpis = ['source_account_id,kpi_code,measured_at,value']
+    for i in range(n):
+        at_risk = i < BIG_AT_RISK
+        accounts.append(f'B{i:02d},Account {i:02d},Insurance,NA,{100_000 + 30_000 * i},{"2026-08-20" if at_risk else "2027-03-01"},Champion {i:02d}')
+        for month, p1, p5 in (('2026-05-01', 62, 104), ('2026-06-01', 55, 101), ('2026-07-01', 44, 97)) if at_risk else (
+                ('2026-07-01', 90, 115),):
+            kpis += [f'B{i:02d},P1-KPI1,{month},{p1}', f'B{i:02d},P5-KPI1,{month},{p5}']
+    return '\n'.join(accounts) + '\n', '\n'.join(kpis) + '\n'
+
+
+@pytest.fixture(scope='module')
+def big_tenant(tenants):
+    """Thirty accounts: BIG_AT_RISK losing their champion with a renewal inside 30 days (protect), BIG_EXPANDING asking for
+    more seats (grow) and BIG_QUIET holding steady (below the list floor). Depends on `tenants` so the tables exist."""
+    with app.app_context():
+        cid, ids = _tenant('Po1Big', 'saas_premium', *_big_book())
+        for i in range(BIG_AT_RISK):
+            _sig(cid, ids[f'B{i:02d}'], 'champion_departure', '2026-07-20T10:00:00Z', f'Champion {i:02d} is leaving at the end of the month')
+        for i in range(BIG_AT_RISK, BIG_AT_RISK + BIG_EXPANDING):
+            _sig(cid, ids[f'B{i:02d}'], 'expansion_interest', '2026-07-22T10:00:00Z', f'Ops at account {i:02d} asked for 40 more seats')
+        _rebuild(cid)
+        yield cid, ids
+
+
 # ── config / fail-closed ──────────────────────────────────────────────
 
 def test_every_catalog_vertical_has_validated_economics():
@@ -293,10 +325,92 @@ def test_priorities_rank_cite_and_carry_lenses(tenants):
         assert [r['revenue_weighted']['value'] for r in out['rows']] == sorted((r['revenue_weighted']['value'] for r in out['rows']), reverse=True)
         pf = out['portfolio']
         assert pf['accounts'] == 3 and pf['by_lens'] == {'protect': 1, 'grow': 1} and pf['pending_approvals'] >= 1
+        assert pf['above_floor'] == 2 and pf['listed'] == len(out['listed']) == 2 and out['top_n'] == settings.get('priority', 'top_n')
         assert pf['revenue_total']['value'] == 2_700_000 and pf['revenue_in_protect_lens']['value'] == 1_200_000 and pf['revenue_in_grow_lens']['value'] == 900_000
         assert pf['exposure_weighted']['value'] == pytest.approx(nor['revenue_weighted']['value'])
         one = investment_priorities(cid, ids['NOR'])
         assert one['account_id'] == ids['NOR'] and len(one['rows']) == 1 and one['rows'][0]['risk_factor'] == nor['risk_factor']
+
+
+def test_priorities_totals_cover_every_account_above_the_floor_when_the_list_is_capped(tenants, monkeypatch):
+    """`listed` is the first top_n accounts above the floor; the lens counts and the dollar totals describe all of them, so
+    capping the list changes the list and nothing else. The ROI page prints listed, above-floor and scored counts together
+    (it once printed '10 / 30 listed' over a 30-row table beside 19 / 5 protect / grow), and they must reconcile."""
+    cid, ids = tenants['saas']
+    with app.app_context():
+        from roi import priorities, settings
+        full = priorities.investment_priorities(cid)
+        real = settings.get
+
+        def capped(*keys):
+            if keys == ('priority',):
+                return {**real(*keys), 'top_n': 1}
+            return 1 if keys == ('priority', 'top_n') else real(*keys)
+
+        monkeypatch.setattr(settings, 'get', capped)
+        small = priorities.investment_priorities(cid)
+        pf, pf_full = small['portfolio'], full['portfolio']
+        assert small['top_n'] == 1 and len(small['listed']) == pf['listed'] == 1 and pf_full['listed'] == 2
+        assert pf['accounts'] == 3 and pf['above_floor'] == pf_full['above_floor'] == 2
+        assert pf['above_floor'] == sum(pf['by_lens'].values())            # every account above the floor has exactly one lens
+        assert pf['by_lens'] == pf_full['by_lens'] == {'protect': 1, 'grow': 1}
+        for k in ('revenue_in_protect_lens', 'revenue_in_grow_lens', 'exposure_weighted', 'opportunity_weighted'):
+            assert pf[k]['value'] == pf_full[k]['value'] and 'above the list floor' in pf[k]['basis_chain'][0]
+
+
+def test_portfolio_rows_carry_the_open_intervention_count(tenants):
+    """The portfolio's 'Open interventions' column reads priority.open_interventions: plans in proposed, approved or sent.
+    It once rendered open_review_count (signals awaiting review), so every account showed 0 while plans were open."""
+    cid, ids = tenants['saas']
+    with app.app_context():
+        from journeys.read import list_journeys
+        from roi.priorities import OPEN_STATES
+        rows = {r['account_id']: r for r in list_journeys(cid)}
+        for aid in ids.values():
+            expected = Intervention.query.filter(Intervention.customer_id == cid, Intervention.account_id == aid,
+                                                 Intervention.state.in_(OPEN_STATES)).count()
+            assert rows[aid]['priority']['open_interventions'] == expected
+        assert rows[ids['ORC']]['priority']['open_interventions'] >= 1      # the expansion proposal waiting for approval
+        nor = Intervention.query.filter_by(customer_id=cid, account_id=ids['NOR'])
+        assert nor.filter_by(state='closed').count() >= 1                   # a closed plan is history, not open work
+        assert rows[ids['NOR']]['priority']['open_interventions'] == nor.count() - nor.filter_by(state='closed').count()
+
+
+def test_a_thirty_account_tenant_lists_the_top_n_and_totals_every_account_above_the_floor(big_tenant):
+    """The production shape: more accounts clear the floor than the list holds. The page once printed '10 / 30 listed' over
+    a 30-row table beside 19 / 5 protect / grow; here the same arithmetic must reconcile with no config patched."""
+    cid, ids = big_tenant
+    with app.app_context():
+        from roi import priorities, settings
+        top_n = settings.get('priority', 'top_n')
+        out = priorities.investment_priorities(cid)
+        pf, rows = out['portfolio'], out['rows']
+        above = [r for r in rows if r['priority_factor'] >= out['list_floor']]
+        assert pf['accounts'] == len(rows) == len(ids) == 30
+        assert pf['above_floor'] == len(above) and top_n < len(above) < pf['accounts']     # the list is capped and some stay below
+        assert len(out['listed']) == pf['listed'] == top_n == out['top_n']
+        assert [r['account_id'] for r in out['listed']] == [r['account_id'] for r in above[:top_n]]   # the first top_n, in rank order
+        assert pf['above_floor'] == sum(pf['by_lens'].values())
+        protect = [r for r in above if r['lens'] == 'protect']
+        listed_protect = [r for r in out['listed'] if r['lens'] == 'protect']
+        assert pf['by_lens']['protect'] == len(protect) > len(listed_protect)
+        assert pf['exposure_weighted']['value'] == pytest.approx(sum(r['revenue_weighted']['value'] for r in protect))
+        assert pf['exposure_weighted']['value'] > sum(r['revenue_weighted']['value'] for r in listed_protect)
+        assert pf['revenue_total']['value'] == sum(r['revenue']['value'] for r in rows)
+
+
+def test_thirty_portfolio_rows_each_carry_their_own_open_plan_count(big_tenant):
+    cid, ids = big_tenant
+    with app.app_context():
+        from journeys.read import list_journeys
+        from roi.priorities import OPEN_STATES
+        rows = list_journeys(cid)
+        assert len(rows) == 30
+        for r in rows:
+            expected = Intervention.query.filter(Intervention.customer_id == cid, Intervention.account_id == r['account_id'],
+                                                 Intervention.state.in_(OPEN_STATES)).count()
+            assert r['priority']['open_interventions'] == expected
+        assert sum(r['priority']['open_interventions'] for r in rows) > 0
 
 
 def test_priorities_on_datacenter_use_its_own_taxonomy(tenants):

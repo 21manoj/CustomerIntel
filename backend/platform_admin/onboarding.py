@@ -266,12 +266,15 @@ def process(op, customer_id: int, mode: Optional[str] = None) -> dict:
 # ── analysis settings: the hindsight retention figure ──
 
 def _retention_result(customer_id: int) -> Optional[dict]:
-    """The retention block of the tenant's latest hindsight run, or None when there is none."""
+    """The windowed retention block of the tenant's latest hindsight run, or None when there is no such figure."""
     from models import WizardRun
     run = (WizardRun.query.filter_by(customer_id=customer_id, wizard='b', status='completed')
            .order_by(WizardRun.created_at.desc()).first())
     block = ((run.results or {}).get('realized_nrr') if run is not None else None) or None
-    if not block:
+    # A run stored before the windowed figure has no window and a thinner portfolio block (no gross retention,
+    # cohort or coverage fields). It cannot be shown as this figure, so it counts as no figure until hindsight
+    # is recomputed; handing it to the console crashed the page (found on production, 2026-11-25).
+    if not block or not block.get('window'):
         return None
     return {'run_id': run.run_id, 'generated_at': (run.results or {}).get('generated_at'), 'basis': block.get('basis'),
             'window': block.get('window'), 'settings': block.get('settings'), 'portfolio': block.get('portfolio')}
