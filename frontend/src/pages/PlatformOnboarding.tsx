@@ -477,7 +477,12 @@ function Load({ cid, status, canAct, mode, onDone, onNext }: {
 
 function RetentionFigure({ result }: { result: RetentionResult | null }) {
   if (!result) {
-    return <p className={`${CARD} text-sm text-slate-600`}>No hindsight run yet. Load the tenant's data, or save with recompute, to see the figure.</p>
+    return (
+      <p className={`${CARD} text-sm text-slate-600`}>
+        No retention figure yet: this tenant has no hindsight run, or its last run predates the windowed figure. Load the tenant's data, or
+        save with recompute, to see it.
+      </p>
+    )
   }
   const p = result.portfolio
   const cells: [string, string, string?][] = [

@@ -853,3 +853,41 @@ def test_viewer_follows_an_onboarding_but_cannot_drive_it(client, world):
         assert CsvUploadStaging.query.filter_by(customer_id=b['cid']).count() == 0
         cfg = CustomerConfig.query.filter_by(customer_id=b['cid']).first()
         assert cfg is None or not cfg.analysis_settings
+
+
+def test_a_run_stored_before_the_windowed_figure_shows_no_figure_instead_of_breaking_the_page(client, world):
+    """Every hindsight run stored before the windowed retention figure has a thinner block with no window. The page read
+    result.window.start on it and went blank for every existing tenant (found on production, 2026-11-25). Such a run now
+    counts as no figure, and a later run in the windowed shape is shown with its window."""
+    from datetime import datetime, timedelta
+    from test_realized_retention import _book, _cfg
+    from wizards.wizard_b_hindsight import retention_figures
+    t = _make_tenant('legacyret')
+    base = f"/app/api/platform/onboarding/tenants/{t['cid']}"
+    now = datetime.utcnow()
+    legacy = {'basis': 'a trailing figure from before windows existed', 'by_arc': {},
+              'portfolio': {'n_accounts': 6, 'starting_arr': 600000.0, 'lost': 0.0, 'expansion': 0.0, 'net_arr': 600000.0,
+                            'nrr': 1.0, 'protected_narrative': 0.0, 'recovered_from_low_share': 0.0}}
+
+    def store(block, when):
+        with _ctx():
+            from extensions import db
+            from models import WizardRun
+            run = WizardRun(run_id=f'wizard_b_{uuid.uuid4().hex[:12]}', customer_id=t['cid'], wizard='b', status='completed',
+                            config={}, results={'generated_at': when.isoformat(), 'realized_nrr': block}, created_at=when)
+            db.session.add(run)
+            db.session.commit()
+            return run.run_id
+
+    store(legacy, now - timedelta(days=2))
+    _login(client, world['operator'])
+    assert client.get(base).json()['retention'] is None
+    assert client.get(f'{base}/settings').json()['result'] is None
+
+    current, journeys = _book()
+    fresh_id = store(retention_figures(current, journeys, _cfg()), now)
+    shown = client.get(f'{base}/settings').json()['result']
+    assert shown['run_id'] == fresh_id and shown['window']['months'] == _cfg()['window_months']
+    assert shown['portfolio']['withheld'] is False
+    assert client.get(base).json()['retention']['run_id'] == fresh_id
+    _logout(client)
