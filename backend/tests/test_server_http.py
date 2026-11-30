@@ -152,6 +152,64 @@ class TestMcpOverHttp:
         assert not res['result'].get('isError'), res
         assert '"api_key"' in res['result']['content'][0]['text']
 
+    def test_listing_tools_needs_a_key(self, client):
+        """tools/list used to answer anyone with every tool name and description (found on production
+        2026-11-30). Over HTTP it now needs a key, like a keyed tool call; the `initialize` handshake
+        stays open, so a client can still connect and read the server's instructions."""
+        _handshake(client, key=None)
+        for key in (None, 'csp_write_not-a-real-key-at-all-0000000000000000'):
+            r, res = _rpc(client, 'tools/list', id_=40, key=key)
+            assert r.status_code == 401 and r.headers.get('www-authenticate') == 'Bearer', (r.status_code, r.text)
+            assert res is not None and res['id'] == 40 and 'error' in res and 'result' not in res, res
+            assert 'create_customer' not in r.text and 'upload_csv' not in r.text, 'a refused listing must not leak tool names'
+        r, res = _rpc(client, 'tools/call', {'name': 'create_customer', 'arguments': {
+            'name': 'Lister Co', 'domain': f'lister-{uuid.uuid4().hex[:6]}.test', 'vertical': 'saas_premium',
+            'admin_email': f'l_{uuid.uuid4().hex[:6]}@t.test', 'admin_name': 'L', 'data_origin': 'synthetic_test'}}, id_=41)
+        tenant_key = json.loads(res['result']['content'][0]['text'])['api_key']
+        for key in (SERVER_KEY, tenant_key):                               # the server key and any tenant's own key may list
+            r, res = _rpc(client, 'tools/list', id_=42, key=key)
+            assert r.status_code == 200 and 'error' not in res, res
+            assert {'create_customer', 'upload_csv', 'list_journeys'} <= {t['name'] for t in res['result']['tools']}
+
+    def test_the_playbooks_route_does_not_serve_a_server_path(self, client):
+        """GET /api/playbooks returned the server's file path for the definitions in `source` (found on
+        production 2026-11-30). It names them by vertical id and version only."""
+        r, res = _rpc(client, 'tools/call', {'name': 'create_customer', 'arguments': {
+            'name': 'Paths Co', 'domain': f'paths-{uuid.uuid4().hex[:6]}.test', 'vertical': 'saas_premium',
+            'admin_email': f'p_{uuid.uuid4().hex[:6]}@t.test', 'admin_name': 'P', 'data_origin': 'synthetic_test'}}, id_=46)
+        cid = json.loads(res['result']['content'][0]['text'])['customer_id']
+        r = client.get('/api/playbooks', params={'customer_id': cid}, headers={'Authorization': f'Bearer {SERVER_KEY}'})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body['source'] == {'vertical': 'saas_premium', 'version': body['version']} and body['version']
+        assert os.path.dirname(os.path.dirname(os.path.abspath(__file__))) not in r.text, 'a server path leaked'
+
+    def test_a_keyless_tool_call_still_gets_the_tools_own_answer(self, client):
+        """The MCP SDK lists the tools while it handles a tools/call (to validate the arguments). The listing
+        gate must not mistake that for a tools/list request: a keyless call is refused by the tool's own
+        check, with the tool's own message, exactly as before."""
+        r, res = _rpc(client, 'tools/call', {'name': 'list_journeys', 'arguments': {'customer_id': 1}}, id_=43, key=None)
+        text = res['result']['content'][0]['text']
+        assert r.status_code == 200 and res['result'].get('isError'), res
+        assert 'API key' in text and 'tools/list' not in text and 'Listing tools' not in text, text
+
+    def test_open_signup_keeps_the_listing_open(self, client, monkeypatch):
+        """MCP_OPEN_SIGNUP=true is the prospect flow: a prospect has to find create_customer before it has a key."""
+        monkeypatch.setenv('MCP_OPEN_SIGNUP', 'true')
+        r, res = _rpc(client, 'tools/list', id_=44, key=None)
+        assert 'error' not in res, res
+        assert 'create_customer' in {t['name'] for t in res['result']['tools']}
+
+    def test_tenant_creation_descriptions_say_who_may_call(self, client):
+        """create_customer's description said 'No authentication required' while require_tenant_creation_auth
+        refuses it without the server key (unless MCP_OPEN_SIGNUP=true). clone_customer's said the same."""
+        r, res = _rpc(client, 'tools/list', id_=45)
+        tools = {t['name']: t.get('description') or '' for t in res['result']['tools']}
+        for name in ('create_customer', 'clone_customer'):
+            text = ' '.join(tools[name].split())
+            assert 'No authentication required' not in text and 'no key required over HTTP' not in text, name
+            assert 'server key' in text and 'MCP_OPEN_SIGNUP' in text, (name, text)
+
     def test_customer_key_is_tenant_scoped(self, client):
         r, res = _rpc(client, 'tools/call', {'name': 'create_customer', 'arguments': {
             'name': 'Scoped Co', 'domain': f'scoped-{uuid.uuid4().hex[:6]}.test', 'vertical': 'saas_premium',

@@ -22,6 +22,8 @@ Both paths are legitimate. `onboard_tenant.py` already gets the ingest ordering 
 
 Ingest order (`onboard_tenant.py`'s own docstring, verified correct): **create → roster/typed CSVs → `process_data` → communications (batches ≤500) → outcomes → `process_data` → receipt.**
 
+For a ready-made set to load or demo, `backend/demo/build_sample_pack.py <out-dir> <end-date>` writes five files (accounts, KPIs, typed signals, outcomes, stakeholders) from a demo manifest, checked against the loader's own registry, with no database write and no model call; what it builds from is `backend/demo/sample_pack.json`.
+
 ## 3. Signals-only customer setup
 
 ### 3.1 What makes a tenant signals-only

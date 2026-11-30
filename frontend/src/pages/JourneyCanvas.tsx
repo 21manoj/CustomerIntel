@@ -3,10 +3,9 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, getAccount } from '../api/client'
 import type { Journey } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { EXECUTIVE_ROLES, roleLabel, roleList } from '../auth/roles'
 import { useVertical } from '../api/useVertical'
 import JourneyCanvasSvg from '../components/canvas/JourneyCanvasSvg'
-
-const ALLOWED_ROLES = ['cfo', 'cro', 'admin']
 
 function money(value: number | null | undefined): string {
   if (value == null) return '—'
@@ -50,7 +49,7 @@ export default function JourneyCanvas() {
     return q ? Number(q) : (user?.customer_id ?? null)
   }, [searchParams, user])
 
-  const permitted = !!user && ALLOWED_ROLES.includes(user.role)
+  const permitted = !!user && EXECUTIVE_ROLES.includes(user.role)
   const { labels } = useVertical(customerId)
 
   const [journey, setJourney] = useState<Journey | null>(null)
@@ -70,8 +69,8 @@ export default function JourneyCanvas() {
   if (!permitted) {
     return (
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-        The Journey Canvas is not permitted for your role ({user?.role ?? 'unknown'}). This page is restricted to
-        CFO, CRO, and admin roles.
+        The Journey Canvas is not permitted for your role ({roleLabel(user?.role)}). This page is restricted to{' '}
+        {roleList(EXECUTIVE_ROLES)}.
       </div>
     )
   }

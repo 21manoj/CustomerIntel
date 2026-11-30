@@ -500,7 +500,10 @@ def playbooks_for_customer(customer_id: int, suggestions: bool = True) -> dict:
     cfg = tenant_config(customer_id)
     off = set(cfg['disabled_playbooks'])
     return {
-        'vertical': vertical, 'version': base['version'], 'source': base['source'], 'note': base.get('note'),
+        # `source` names the definitions by vertical id and version, never by the server's file path: this
+        # dict is served as-is by GET /api/playbooks, the session route and the get_playbooks tool.
+        'vertical': vertical, 'version': base['version'], 'note': base.get('note'),
+        'source': {'vertical': vertical, 'version': base['version']} if base['source'] else None,
         'playbooks': [p for p in base['playbooks'] if p['id'] not in off],
         'disabled': sorted(off), 'tenant': cfg, 'always_human': base.get('always_human') or {'account_flags': []},
         'autonomy': {'suggested_raises': _suggestions(customer_id) if suggestions else []},

@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { ApiError, approveIntervention, draftIntervention, getInterventions, reportIntervention, reviewIntervention } from '../api/client'
 import type { Intervention, InterventionsResponse, InterventionState, ReportState } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { WORKING_ROLES } from '../auth/roles'
 import EventTimeline from '../components/EventTimeline'
 
 const STATE_TABS: { value: InterventionState | 'all'; label: string }[] = [
@@ -210,7 +212,7 @@ export default function Interventions() {
   const [historyFor, setHistoryFor] = useState<number | null>(null)
 
   const canPickTenant = useMemo(() => user?.role === 'admin', [user])
-  const canAct = user?.role === 'csm' || user?.role === 'admin'
+  const canAct = !!user && WORKING_ROLES.includes(user.role)
 
   function reload() {
     if (customerId == null) return
@@ -398,6 +400,12 @@ export default function Interventions() {
               )}
             </>
           )}
+          <Link
+            to={`/accounts/${row.account_id}?customer_id=${row.customer_id}&why=${row.intervention_id}`}
+            className="mt-1 block text-xs font-medium text-slate-500 hover:text-slate-800"
+          >
+            Why?
+          </Link>
           <button
             onClick={() => setHistoryFor(showHistory ? null : row.intervention_id)}
             aria-expanded={showHistory}

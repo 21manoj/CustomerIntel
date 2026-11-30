@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, askQuestion, getAskQuestions, getPortfolio } from '../api/client'
 import type { AskQuestion, AskResponse, AskTurn, PortfolioRow, Role } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
-
-const ROLE_LABEL: Record<string, string> = { admin: 'Admin', cro: 'CRO', cfo: 'CFO', csm: 'CSM' }
+import { ROLE_LABEL } from '../auth/roles'
 
 // One exchange in the open conversation. The thread lives here in the component and is replayed
 // to the server with each new question — in-session continuity only, nothing is stored server-side.

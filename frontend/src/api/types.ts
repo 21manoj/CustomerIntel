@@ -2,7 +2,7 @@
 // return shapes (backend/app_api/http.py, backend/journeys/read.py, backend/roi/priorities.py),
 // not generated. Extend as later pages need more of each shape; don't front-load fields nothing reads.
 
-export type Role = 'admin' | 'cro' | 'cfo' | 'csm'
+export type Role = 'admin' | 'cro' | 'cfo' | 'csm' | 'vpcsm'
 
 export interface SessionUser {
   user_id: number
@@ -121,11 +121,34 @@ export interface ApiError {
 export type InterventionState = 'proposed' | 'approved' | 'sent' | 'closed'
 export type ClosedState = 'done' | 'failed' | 'cancelled'
 
+// What a KPI- or date-triggered playbook fired on (playbooks/governance.py _kpi_facts / _date_fact). Such a
+// proposal cites facts, not journey episodes: its episode_ids are empty. `text` is the server's own sentence.
+export interface TriggerFact {
+  kind: 'kpi' | 'date' | string
+  key: string
+  text: string
+  // kind 'kpi': a reading of one KPI that breached the trigger (op threshold), `periods` readings in a row
+  code?: string
+  name?: string
+  value?: number
+  op?: string
+  threshold?: number
+  periods?: number
+  measured_at?: string | null
+  // kind 'date': a profile date measured against the journey's as-of day
+  field?: string
+  label?: string
+  date?: string
+  days_until?: number
+}
+
 export interface InterventionTrigger {
   episode_ids: string[] | null
   node_ids: number[] | null
   roles: string[] | null
   quote: string | null
+  // Absent on rows from an older backend.
+  facts?: TriggerFact[]
   evaluated_as_of: string | null
 }
 
@@ -919,7 +942,8 @@ export interface ReviewQueueItem {
   signal_date: string | null
   source_type: string | null
   intent_signals: string[] | null
-  confidence: number | null
+  // JSON, not a number: see api/confidence.ts for the shapes
+  confidence: number | Record<string, number | boolean | string> | null
   effective_urgency: string | null
   node_id: number | null
 }
@@ -1013,7 +1037,8 @@ export interface TenantPlaybookConfig {
 export interface PlaybookConfigResponse {
   vertical: string
   version: string | null
-  source: string | null
+  // which definitions answered, by name; null when the vertical has none. Never a server path.
+  source: { vertical: string; version: string | null } | null
   note?: string | null
   playbooks: PlaybookDef[]
   disabled: string[]

@@ -5,6 +5,10 @@ and the few things an operator may do about it. It replaces the "Super Admin
 console" of the earlier product (CustomerSuccessAI-DataCenter) — the need is the
 same, the design is not.
 
+*Updated 2026-11-30: this page said the console cannot create a tenant. It can: tenant
+onboarding (create, files, check, load, retention settings) was added after the first
+version, and is described below.*
+
 ## What the earlier console did, and what was kept
 
 | Earlier console | Here | Why |
@@ -13,13 +17,13 @@ same, the design is not.
 | Tenant list and tenant detail | **Tenants**, **Tenant detail** | Kept |
 | Deactivate / reactivate a tenant | **Suspend / reactivate**, with a required reason | Kept; made reversible and audited |
 | User list, deactivate, edit | Deactivate / activate, issue a password reset | Kept. Editing a tenant's users stays with the tenant's own admin (Settings) |
-| API keys: list, revoke | List (id and prefix only), revoke | Kept. Issuing a key stays on the box so a raw key never crosses a browser |
+| API keys: list, revoke | List (id and prefix only), revoke | Kept. Issuing or rotating a key stays on the box; the one raw key that crosses a browser is the first key of a tenant an operator has just created, shown once (see Onboarding a tenant) |
 | Activity log, export | **Audit log** across tenants, filterable | Kept, on the existing tool audit log |
 | Purge, bulk purge, orphan cleanup | Not in the console | Irreversible. A destructive action belongs in a reviewed script on the box, not behind a button |
 | Licence tiers, seat limits, feature toggles | Not built | This product has no licence tiers; inventing them here would be a guess |
 | Vertical / KPI template authoring | Not built | Catalogs here are reviewed JSON files under version control |
 | Load-test runner, backup/restore buttons | Not built | Deploys, backups and restores are box operations with their own runbook |
-| Create a tenant | Not yet | Exists as the server-key `create_customer` tool; can be added to the console later |
+| Create a tenant | **Onboarding** (built, see Onboarding a tenant): create the tenant, stage its files, read the pre-flight check, run the load | The same steps `scripts/onboard_tenant.py` drives over MCP, for an operator in a browser. `create_customer` over MCP still needs the server key |
 
 ## Who is an operator
 
@@ -61,6 +65,41 @@ All under `/app/api/platform/`, session cookie, guarded by
 | `POST users/{id}/reset-password` — one-time token, shown once | operator |
 | `GET alerts` — recipients, alarm state, recent alerts | operator, viewer |
 | `POST alerts/recipients {protocol, endpoint}` / `POST alerts/recipients/remove {id}` | operator |
+| `GET onboarding/options` — verticals and their tiers, data origins, the files the flow offers, limits | operator, viewer |
+| `POST onboarding/tenants {name, domain, vertical, admin_name, admin_email, data_origin?, tier?}` — creates the tenant, its admin and a key | operator |
+| `GET onboarding/tenants/{id}` — where the tenant is in the flow | operator, viewer |
+| `POST onboarding/tenants/{id}/files {file_type, csv_content, dry_run}` — validate or stage one file | operator |
+| `GET onboarding/tenants/{id}/preflight` — what the staged files would do | operator, viewer |
+| `POST onboarding/tenants/{id}/process {mode?}` — run the load on what is staged | operator |
+| `GET onboarding/tenants/{id}/settings` / `POST onboarding/tenants/{id}/settings/save {values, recompute?}` — the realized retention figure's settings | operator, viewer (read) / operator (save) |
+
+## Onboarding a tenant
+
+An operator can take a tenant from nothing to a loaded portfolio without leaving the browser:
+`/platform/onboarding` (a new tenant) and `/platform/onboarding/{id}` (an existing one). The
+steps are the ones `scripts/onboard_tenant.py` drives over MCP, and they call the same
+functions the MCP tools call (`platform_admin/onboarding.py`), so the console and the script
+cannot drift apart.
+
+| Step | What happens | Route |
+|---|---|---|
+| Tenant | Creates the tenant, its admin and its first API key. The admin's one-time setup token (valid for `app_api.json` → `password_setup.expiry_minutes`) and the key are returned once, in this response, and shown once on the page. Only their hashes are kept, and neither reaches the audit log | `POST onboarding/tenants` |
+| Files | Validates a file (`dry_run`) or stages it. Which files are offered, in order, and which of them the flow expects before it moves on, is `platform.onboarding.files` in `config/app_api.json`; columns come from the same registry the MCP `upload_csv` uses | `POST …/files` |
+| Check | The pre-flight report: what the staged files would do, before anything is loaded. Reads only | `GET …/preflight` |
+| Load | Runs the pipeline on what is staged. One run at a time per tenant; refused for a suspended tenant | `POST …/process` |
+| Retention | The settings behind the realized retention figure, with defaults and the latest result; saving can recompute hindsight | `GET`/`POST …/settings` |
+
+Limits live in `config/app_api.json` → `platform.onboarding`: `max_csv_bytes` bounds one file
+sent through the console (a larger load goes through `scripts/onboard_tenant.py`), `modes` lists
+the load modes offered (the first is the default), `max_problems` caps the problems a pre-flight
+returns, and `default_data_origin` is what a new tenant is declared as when the form says
+nothing. Verticals, tiers and data origins are read from the registries the MCP tools use, so a
+new vertical needs no change to the console.
+
+Viewers can follow where a tenant is (options, status, pre-flight, settings); only operators can
+create, stage, load and save. Every step is audited as `platform.onboard_<step>`
+(`create`, `validate`, `upload`, `status`, `preflight`, `process`, `settings_read`,
+`settings_save`); the audit row never carries the setup token, the key or file content.
 
 ## Suspending a tenant
 
@@ -136,9 +175,12 @@ warning ("was interrupted; run it again"), not as a critical failure.
 ## What an operator never sees
 
 Key hashes, raw keys, password hashes, setup-token hashes, the server key, and
-signal text. Keys appear by id and prefix only. The console shows counts and
-status for a tenant's data, not the customer conversations themselves — for
-that, an operator would need a tenant login granted by the tenant.
+signal text. Keys appear by id and prefix only. The two exceptions are values the
+operator has just caused to exist and sees once: a one-time setup token (a password
+reset, or a tenant's first admin) and, when creating a tenant, its first API key.
+The console shows counts and status for a tenant's data, not the customer
+conversations themselves — for that, an operator would need a tenant login
+granted by the tenant.
 
 ## Audit
 
@@ -150,7 +192,8 @@ changes made by the CLI are logged the same way.
 
 `backend/tests/test_platform_admin.py`: every platform route refuses no-session
 and every tenant role (including tenant admins); viewers cannot write; no secret
-appears in any response; `platform_role` opens nothing on tenant routes;
-suspension blocks logins, live sessions and keys and reactivation restores them;
-operators cannot manage each other from the browser; every route in
-`platform_admin.http.ROUTES` is exercised.
+appears in any response except the setup token and first key shown once; `platform_role`
+opens nothing on tenant routes; suspension blocks logins, live sessions and keys and
+reactivation restores them; operators cannot manage each other from the browser; an
+operator onboards a tenant end to end and a viewer can follow an onboarding but not
+drive it; every route in `platform_admin.http.ROUTES` is exercised.

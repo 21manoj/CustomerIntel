@@ -157,6 +157,33 @@ def test_role_gate_finance_routes_403_for_csm_ok_for_cfo(client, tenant):
     client.post('/app/api/auth/logout')
 
 
+def test_a_vpcsm_user_works_the_queues_like_a_csm_and_stays_out_of_finance_and_admin(client, tenant):
+    """vpcsm is the CS team lead (docs/design/ui-rbac.md): the csm routes (review queue, approve, report, review,
+    draft), over every account of the tenant when allowed_account_ids is unset. The finance and admin routes stay
+    closed, and Ask AI has a suggested-question set for the role (it had none: the UI showed no suggestions)."""
+    import mcp_server.common as _common
+    from extensions import db
+    from models import User
+    from werkzeug.security import generate_password_hash
+    cid, email = tenant['customer_id'], f"vp_{uuid.uuid4().hex[:8]}@t.test"
+    with _common.get_flask_app().app_context():
+        db.session.add(User(customer_id=cid, user_name='VP CSM', email=email, role='vpcsm', active=True,
+                            password_hash=generate_password_hash('vpcsm-password-1'), allowed_customer_ids=[cid],
+                            allowed_account_ids=None))
+        db.session.commit()
+    assert _login(client, email, 'vpcsm-password-1').json()['user']['role'] == 'vpcsm'
+    ids = {row['account_id'] for row in client.get(f'/app/api/portfolio?customer_id={cid}').json()['accounts']}
+    assert ids == {tenant['account_a'], tenant['account_b']}
+    assert client.get(f'/app/api/review-queue?customer_id={cid}').status_code == 200
+    r = client.post('/app/api/interventions/999999/approve', json={'customer_id': cid})
+    assert r.status_code == 400 and 'not found' in r.json()['error']        # the role gate passed; the row just doesn't exist
+    for path in (f'/app/api/roi?customer_id={cid}', f'/app/api/users?customer_id={cid}', f'/app/api/calibrations?customer_id={cid}'):
+        assert client.get(path).status_code == 403, path
+    questions = client.get(f'/app/api/ask/questions?customer_id={cid}').json()['questions']
+    assert set(questions) == {'vpcsm'} and questions['vpcsm']
+    client.post('/app/api/auth/logout')
+
+
 def test_role_gate_users_and_calibrations_are_admin_only(client, tenant):
     _login(client, tenant['cfo_email'], 'cfo-password-1')
     assert client.get(f"/app/api/users?customer_id={tenant['customer_id']}").status_code == 403

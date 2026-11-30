@@ -13,7 +13,8 @@ Without --manifest it checks what any tenant must satisfy:
                  — no gaps in the middle of a series
   interventions  nothing stranded: no row stuck in 'proposed' that was approved,
                  every closed row carries the outcome it was closed with, and
-                 every one of them cites the episodes it fired on
+                 every one of them cites what it fired on: journey episodes, or
+                 for a playbook triggered by a KPI reading or a date, the facts
   isolation      a missing key and a wrong key are both refused
 
 With --manifest it additionally holds the tenant to what the manifest CLAIMED:
@@ -54,6 +55,20 @@ def band_rank(name):
     return order.index(name) if name in order else -1
 
 
+def cites_evidence(row: dict) -> bool:
+    """True when an intervention names what it fired on. A playbook triggered by evidence cites journey
+    episodes (trigger.episode_ids). One triggered by a KPI reading or a profile date has no episodes by
+    design and cites facts instead (trigger.facts, the row's trigger_facts). A row with neither names
+    nothing, and is the one this check exists to find."""
+    trigger = row.get('trigger') or {}
+    return bool(trigger.get('episode_ids') or trigger.get('facts'))
+
+
+def uncited_interventions(rows) -> list:
+    """The ids of the interventions that cite neither episodes nor facts."""
+    return [r['intervention_id'] for r in rows if not cites_evidence(r)]
+
+
 class Report:
     def __init__(self):
         self.rows = []
@@ -83,9 +98,9 @@ async def tool_call_refused(url: str, cid: int, key=None) -> tuple:
     """(refused, message) for a read on this tenant with the given key.
 
     The probe has to be a TOOL CALL, not the MCP `initialize` handshake: the
-    transport handshake is unauthenticated by design (any client may connect and
-    list tools), and the key is checked when a tool that needs one is invoked.
-    Probing initialize would report an endpoint wide open that is not."""
+    transport handshake is unauthenticated by design (any client may connect), and
+    the key is checked when tools are listed and when a tool that needs one is
+    invoked. Probing initialize would report an endpoint wide open that is not."""
     from fastmcp import Client
     from fastmcp.client.transports import StreamableHttpTransport
     headers = {'Authorization': f'Bearer {key}'} if key else {}
@@ -177,7 +192,7 @@ async def main_async(args) -> int:
         rep.check('every closed-done intervention logged an outcome', not no_outcome,
                   f'missing: {no_outcome}' if no_outcome else
                   f'{len([r for r in closed if r.get("outcome")])} outcomes linked')
-        uncited = [r['intervention_id'] for r in rows if not (r.get('trigger') or {}).get('episode_ids')]
+        uncited = uncited_interventions(rows)
         rep.check('every intervention cites the evidence it fired on', not uncited, f'uncited: {uncited}' if uncited else '')
         undelivered = [r['intervention_id'] for r in rows if r.get('delivery_problem')]
         rep.check('no delivery problems', not undelivered,

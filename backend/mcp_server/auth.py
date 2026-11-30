@@ -11,7 +11,11 @@ TWO-TIER AUTH MODEL:
 FRICTIONLESS AUTH MODEL:
   Onboarding tools (ONBOARDING_TOOLS) require NO API key. They are open for
   prospects evaluating the platform via an AI assistant. All other intelligence
-  tools require a valid API key over HTTP.
+  tools require a valid API key over HTTP. Creating a tenant (create_customer,
+  clone_customer) is the exception to the exception: the server key over HTTP,
+  unless MCP_OPEN_SIGNUP=true (require_tenant_creation_auth). Listing the tools
+  needs a key too, under the same switch (tools_list_refusal, applied by
+  server.BearerAuthMiddleware); the `initialize` handshake is open.
 
 SCOPE HIERARCHY:
   'read'  — intelligence/read tools (list_accounts, get_account_health, etc.)
@@ -434,6 +438,30 @@ def require_read_key(tool_name: str, _api_key: str = None):
     raise ToolError(
         "Invalid or expired API key. Check your key and try again."
     )
+
+
+def tools_list_refusal(_api_key: str = None) -> Optional[str]:
+    """Why a `tools/list` request must be refused, or None when it may go on. Over HTTP it needs a
+    valid key (the server key or any customer key), like a keyed tool call: tool names and
+    descriptions are not for anonymous callers. The MCP `initialize` handshake stays open, so a
+    client can still connect and read the server's instructions.
+
+    Listing stays open when the operator has opened signup (MCP_OPEN_SIGNUP=true): that is the
+    prospect flow, and a prospect has to find create_customer before it has a key. Also open on
+    stdio and with MCP_AUTH_REQUIRED=false, the same as every other check here.
+
+    The caller is server.BearerAuthMiddleware, which reads the request's JSON-RPC method. It cannot be
+    a FastMCP middleware: the MCP SDK lists the tools on every tools/call too (to validate the
+    arguments), so that would refuse keyless calls to the onboarding tools."""
+    if os.environ.get('MCP_TRANSPORT', 'stdio') != 'http' or not MCP_AUTH_REQUIRED or open_signup_enabled():
+        return None
+    raw_key = _api_key if _api_key is not None else extract_api_key()
+    if not raw_key:
+        return ("Listing tools requires an API key over HTTP: send 'Authorization: Bearer <key>' "
+                "(the server key, or a customer key). Ask the operator for one.")
+    if validate_server_key(raw_key) or validate_customer_key(raw_key):
+        return None
+    return 'Invalid or expired API key. Check your key and try again.'
 
 
 def require_scoped_read(tool_name: str, customer_id: int, _api_key: str = None):

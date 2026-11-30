@@ -10,8 +10,7 @@ import type {
   PrioritiesResponse,
 } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
-
-const ALLOWED_ROLES = ['cfo', 'cro', 'admin']
+import { EXECUTIVE_ROLES, roleLabel, roleList } from '../auth/roles'
 
 function fmtCurrency(value: number): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value)
@@ -77,7 +76,7 @@ export default function Roi() {
   const [loading, setLoading] = useState(false)
 
   const canPickTenant = useMemo(() => user?.role === 'admin', [user])
-  const permitted = !!user && ALLOWED_ROLES.includes(user.role)
+  const permitted = !!user && EXECUTIVE_ROLES.includes(user.role)
 
   useEffect(() => {
     if (!permitted || customerId == null) return
@@ -128,8 +127,8 @@ export default function Roi() {
   if (!permitted) {
     return (
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-        ROI &amp; Power-of-1 is not permitted for your role ({user?.role ?? 'unknown'}). This page is restricted to
-        CFO, CRO, and admin roles.
+        ROI &amp; Power-of-1 is not permitted for your role ({roleLabel(user?.role)}). This page is restricted to{' '}
+        {roleList(EXECUTIVE_ROLES)}.
       </div>
     )
   }

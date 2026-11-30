@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   ApiError,
@@ -8,9 +8,10 @@ import {
   getInterventions,
   reportIntervention,
 } from '../api/client'
-import type { Episode, EvidenceView, Intervention, Journey, LinkedEvidence, PlaybookEvaluation, ReportState } from '../api/types'
+import type { Episode, EvidenceView, Intervention, Journey, LinkedEvidence, PlaybookEvaluation, ReportState, TriggerFact } from '../api/types'
 import { REPORT_STATES } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { EXECUTIVE_ROLES, WORKING_ROLES, roleList } from '../auth/roles'
 import EventTimeline from '../components/EventTimeline'
 
 function money(value: number | null | undefined): string {
@@ -118,6 +119,37 @@ function CitationList({ journey, episodeIds }: { journey: Journey; episodeIds: s
   )
 }
 
+// A KPI- or date-triggered proposal cites the facts it fired on (Intervention.trigger_facts), not journey
+// episodes, so its episode ids are empty. The fields are shown as stored; the server's own sentence is the tooltip.
+function formatNumber(value: number): string {
+  return value.toLocaleString('en-US', { maximumFractionDigits: 2 })
+}
+
+function factLine(f: TriggerFact): string {
+  if (f.kind === 'kpi' && f.value != null && f.threshold != null) {
+    const run = f.periods != null && f.periods > 1 ? `, ${f.periods} readings in a row` : ''
+    return `${f.code ?? 'KPI'}${f.name ? ` (${f.name})` : ''}: ${formatNumber(f.value)} — trigger ${f.op ?? ''} ${formatNumber(f.threshold)}${run} — measured ${day(f.measured_at)}`
+  }
+  if (f.kind === 'date' && f.date) {
+    const away = f.days_until == null ? '' : f.days_until === 0 ? ', today' : f.days_until > 0 ? `, in ${f.days_until} days` : `, ${-f.days_until} days ago`
+    return `${f.label ?? f.field ?? 'date'}: ${f.date}${away}`
+  }
+  return f.text
+}
+
+function TriggerFactList({ facts }: { facts: TriggerFact[] }) {
+  return (
+    <ul className="mt-2 space-y-1.5 border-l-2 border-slate-200 pl-3">
+      {facts.map((f, i) => (
+        <li key={`${f.key}-${i}`} className="text-xs text-slate-700" title={f.text}>
+          <span className="mr-1.5 rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600">{f.kind}</span>
+          {factLine(f)}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function ReportForm({ iv, customerId, onDone }: { iv: Intervention; customerId: number; onDone: () => void }) {
   const [state, setState] = useState<ReportState>('done')
   const [note, setNote] = useState('')
@@ -186,12 +218,17 @@ function ReportForm({ iv, customerId, onDone }: { iv: Intervention; customerId: 
 }
 
 function InterventionRow({
-  iv, journey, customerId, canAct, onChanged,
-}: { iv: Intervention; journey: Journey; customerId: number; canAct: boolean; onChanged: () => void }) {
+  iv, journey, customerId, canAct, openWhy, onChanged,
+}: { iv: Intervention; journey: Journey; customerId: number; canAct: boolean; openWhy: boolean; onChanged: () => void }) {
   const [reporting, setReporting] = useState(false)
   const [approving, setApproving] = useState(false)
-  const [whyOpen, setWhyOpen] = useState(false)
+  // openWhy: the Interventions page's "Why?" link lands here with ?why=<this row's id>
+  const [whyOpen, setWhyOpen] = useState(openWhy)
   const [error, setError] = useState<string | null>(null)
+  const rowRef = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (openWhy) rowRef.current?.scrollIntoView({ block: 'center' })
+  }, [openWhy])
 
   async function handleApprove() {
     setError(null)
@@ -206,8 +243,12 @@ function InterventionRow({
     }
   }
 
+  const episodeIds = iv.trigger.episode_ids ?? []
+  const facts = iv.trigger.facts ?? []
+  const roles = iv.trigger.roles?.length ? `roles: ${iv.trigger.roles.join(', ')}, ` : ''
+
   return (
-    <li className="rounded-lg border border-slate-200 bg-white p-4">
+    <li ref={rowRef} className="rounded-lg border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
@@ -251,11 +292,11 @@ function InterventionRow({
       {whyOpen && (
         <div className="mt-3 space-y-3 rounded-md bg-slate-50 p-3 text-xs">
           <div>
-            <p className="font-medium text-slate-500">Why proposed (roles: {iv.trigger.roles?.join(', ') || '—'}, as of {day(iv.trigger.evaluated_as_of)})</p>
-            {iv.trigger.episode_ids && iv.trigger.episode_ids.length > 0 ? (
-              <CitationList journey={journey} episodeIds={iv.trigger.episode_ids} />
-            ) : (
-              <p className="mt-1 text-slate-400">No cited episode ids on record.</p>
+            <p className="font-medium text-slate-500">Why proposed ({roles}as of {day(iv.trigger.evaluated_as_of)})</p>
+            {episodeIds.length > 0 && <CitationList journey={journey} episodeIds={episodeIds} />}
+            {facts.length > 0 && <TriggerFactList facts={facts} />}
+            {episodeIds.length === 0 && facts.length === 0 && (
+              <p className="mt-1 text-slate-400">No cited episode ids or trigger facts on record.</p>
             )}
           </div>
           <div>
@@ -389,6 +430,7 @@ export default function AccountDetail() {
     const q = searchParams.get('customer_id')
     return q ? Number(q) : (user?.customer_id ?? null)
   }, [searchParams, user])
+  const whyParam = searchParams.get('why')     // an intervention id: that row's "Why?" panel opens on arrival
 
   const [journey, setJourney] = useState<Journey | null>(null)
   const [interventions, setInterventions] = useState<Intervention[]>([])
@@ -396,8 +438,8 @@ export default function AccountDetail() {
   const [loading, setLoading] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
 
-  const canAct = user?.role === 'admin' || user?.role === 'csm'
-  const canSeeCanvas = user?.role === 'admin' || user?.role === 'cfo' || user?.role === 'cro'
+  const canAct = !!user && WORKING_ROLES.includes(user.role)
+  const canSeeCanvas = !!user && EXECUTIVE_ROLES.includes(user.role)
 
   useEffect(() => {
     if (customerId == null || !accountId) return
@@ -627,7 +669,7 @@ export default function AccountDetail() {
       <div className="rounded-lg border border-slate-200 bg-white p-5">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Interventions</h2>
         {!canAct && (
-          <p className="mt-1 text-xs text-slate-400">Read-only for your role — approvals and reports are limited to csm/admin.</p>
+          <p className="mt-1 text-xs text-slate-400">Read-only for your role — approvals and reports are limited to {roleList(WORKING_ROLES)}.</p>
         )}
         <div className="mt-3">
           <p className="mb-2 text-xs font-medium text-slate-500">Open ({open.length})</p>
@@ -636,7 +678,8 @@ export default function AccountDetail() {
           ) : (
             <ul className="space-y-2">
               {open.map((iv) => (
-                <InterventionRow key={iv.intervention_id} iv={iv} journey={journey} customerId={customerId} canAct={canAct} onChanged={refresh} />
+                <InterventionRow key={iv.intervention_id} iv={iv} journey={journey} customerId={customerId} canAct={canAct}
+                  openWhy={String(iv.intervention_id) === whyParam} onChanged={refresh} />
               ))}
             </ul>
           )}
@@ -646,7 +689,8 @@ export default function AccountDetail() {
             <p className="mb-2 text-xs font-medium text-slate-500">Closed ({closed.length})</p>
             <ul className="space-y-2">
               {closed.map((iv) => (
-                <InterventionRow key={iv.intervention_id} iv={iv} journey={journey} customerId={customerId} canAct={canAct} onChanged={refresh} />
+                <InterventionRow key={iv.intervention_id} iv={iv} journey={journey} customerId={customerId} canAct={canAct}
+                  openWhy={String(iv.intervention_id) === whyParam} onChanged={refresh} />
               ))}
             </ul>
           </div>
