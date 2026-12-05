@@ -407,6 +407,26 @@ def test_tenant_overlay_validation(tenant):
         configure_tenant(cid, disabled_playbooks=[])
 
 
+def test_playbook_definitions_name_their_source_without_a_server_path(tenant):
+    """GET /api/playbooks, the session route and the get_playbooks tool all serve playbooks_for_customer as-is.
+    Its `source` used to be the server's file path; it names the definitions by vertical id and version only."""
+    cid, ids = tenant
+    with app.app_context():
+        from playbooks.definitions import playbooks_for_customer
+        d = playbooks_for_customer(cid)
+        assert d['version'] and d['source'] == {'vertical': d['vertical'], 'version': d['version']}
+        assert str(BACKEND) not in json.dumps(d, default=str), 'a server path leaked into the playbook definitions'
+
+
+def test_a_vertical_with_no_definitions_has_no_source(tenant, monkeypatch):
+    cid, ids = tenant
+    import playbooks.definitions as defs
+    monkeypatch.setattr(defs, '_vertical', lambda customer_id: 'no_such_vertical_xyz')
+    with app.app_context():
+        d = defs.playbooks_for_customer(cid)
+        assert d['source'] is None and d['playbooks'] == [] and d['note']
+
+
 def test_mcp_tools_are_keyed_and_registered():
     from mcp_server.onboarding_tool_registry import KEYED_TOOLS
     from mcp_server.auth import WRITE_TOOLS

@@ -291,7 +291,9 @@ def create_customer(
     4. API key (returned once — save it! Not issued yet if api_key_service
        isn't available in this build — known gap, see project memory)
 
-    No authentication required — this is the entry point for new prospects.
+    Who may call it: over HTTP, the server key only. A customer key is refused: it belongs to one
+    tenant and must not create others. No key is needed over a local stdio connection, or where the
+    operator has turned on open signup (MCP_OPEN_SIGNUP=true, off by default).
 
     After creation, onboard with the 4-CSV canonical set:
         1. accounts.csv — enriched with products, champion, contract, firmographic data
@@ -1875,13 +1877,15 @@ def clone_customer(source_customer_id: int, name: str, domain: str, admin_email:
     The source must already be a synthetic/demo tenant
     (utils.data_origin.is_synthetic) — this refuses to clone a tenant whose
     data_origin is 'real', unconditionally (even with the server key). This
-    tool is frictionless (ONBOARDING_TOOLS, no key required over HTTP) for
-    the same reason create_customer is: it is meant to be reachable by an
-    anonymous prospect. Without the is_synthetic gate that would let anyone
-    exfiltrate a full copy of a real customer's data; with it, cloning is
-    limited to exactly the case this exists for — handing out sandbox
-    copies of demo tenants. If a customer API key IS presented, it must be
-    scoped to source_customer_id and carry write scope (auth.WRITE_TOOLS).
+    tool is in ONBOARDING_TOOLS, but it creates a tenant, so over HTTP it needs
+    the server key (a customer key is refused) unless the operator has turned on
+    open signup (MCP_OPEN_SIGNUP=true, off by default); no key is needed over
+    stdio. The is_synthetic gate still applies on every path: without it an
+    anonymous caller could exfiltrate a full copy of a real customer's data;
+    with it, cloning is limited to exactly the case this exists for — handing
+    out sandbox copies of demo tenants. Where open signup is on and a customer
+    API key is presented anyway, it must be scoped to source_customer_id and
+    carry write scope (auth.WRITE_TOOLS).
 
     Args:
         source_customer_id: The demo/synthetic tenant to copy.

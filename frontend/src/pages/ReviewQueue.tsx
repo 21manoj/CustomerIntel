@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ApiError, getReviewQueue, reviewSignal } from '../api/client'
+import { confidenceView } from '../api/confidence'
 import type { ReviewDecision, ReviewQueueItem, ReviewQueueResponse } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 
@@ -263,8 +264,8 @@ export default function ReviewQueue() {
                       <td className="px-4 py-3 text-slate-600">{item.signal_type}</td>
                       <td className="px-4 py-3 text-slate-600">{item.sentiment ?? '—'}</td>
                       <td className="px-4 py-3">{urgencyBadge(item.effective_urgency)}</td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {item.confidence != null ? `${Math.round(item.confidence * 100)}%` : '—'}
+                      <td className="px-4 py-3 text-slate-600" title={confidenceView(item.confidence).title}>
+                        {confidenceView(item.confidence).text}
                       </td>
                       <td className="px-4 py-3 text-slate-600">{item.source_type ?? '—'}</td>
                       <td className="px-4 py-3 text-slate-600">{formatDate(item.signal_date)}</td>

@@ -12,7 +12,7 @@ import {
 import type { PlaybookConfigResponse, Role, SetupTokenResponse, UserView } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 
-const ROLES: Role[] = ['admin', 'cro', 'cfo', 'csm']
+const ROLES: Role[] = ['admin', 'cro', 'cfo', 'csm', 'vpcsm']
 
 // The setup token is shown exactly once in the API response — never persisted, never re-fetchable.
 // Surface it as a banner the admin must dismiss, not a toast, with copy-to-clipboard.

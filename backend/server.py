@@ -50,13 +50,49 @@ logger = logging.getLogger('customerintel.server')
 ALLOW_QUERY_KEY = os.environ.get('MCP_ALLOW_QUERY_KEY', 'false').lower() in ('true', '1', 'yes')
 VERSION = '0.1.0'
 SERVER_NAME = 'CustomerIntelV1'
+MCP_PATH = '/mcp'
+JSONRPC_UNAUTHORIZED = -32001   # JSON-RPC's range for errors a server defines for itself
+
+
+async def _buffered(receive):
+    """(body, receive): the whole request body, and a `receive` that replays it for the app behind this
+    one. (None, receive) when the client went away before sending all of it."""
+    chunks = []
+    while True:
+        message = await receive()
+        if message['type'] != 'http.request':
+            return None, receive
+        chunks.append(message.get('body', b''))
+        if not message.get('more_body', False):
+            break
+    body, replayed = b''.join(chunks), False
+
+    async def replay():
+        nonlocal replayed
+        if not replayed:
+            replayed = True
+            return {'type': 'http.request', 'body': body, 'more_body': False}
+        return await receive()
+    return body, replay
+
+
+def _jsonrpc_requests(body: bytes) -> list:
+    """The JSON-RPC objects in a POST body (one, or a batch); [] when it is not JSON."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return []
+    return [m for m in (data if isinstance(data, list) else [data]) if isinstance(m, dict)]
 
 
 class BearerAuthMiddleware:
     """Puts the request's Bearer token (or ?api_key= when MCP_ALLOW_QUERY_KEY
     is set — single-URL connectors, demo keys only) into the contextvars that
     mcp_server.auth reads, keyed by mcp-session-id for async propagation,
-    plus the caller IP for api_key_service's rate limiting."""
+    plus the caller IP for api_key_service's rate limiting. It also refuses a
+    tools/list that carries no valid key (mcp_server.auth.tools_list_refusal):
+    that needs the request's JSON-RPC method, which only this layer can read
+    without confusing it with the lookups the MCP SDK makes during tools/call."""
 
     def __init__(self, app):
         self.app = app
@@ -65,7 +101,7 @@ class BearerAuthMiddleware:
         if scope['type'] != 'http':
             await self.app(scope, receive, send)
             return
-        from mcp_server.auth import _current_api_key_var, _current_session_id_var, _session_api_keys
+        from mcp_server.auth import _current_api_key_var, _current_session_id_var, _session_api_keys, tools_list_refusal
         from api_key_service import caller_ip_var
         headers = dict(scope.get('headers', []))
         auth = headers.get(b'authorization', b'').decode()
@@ -98,6 +134,18 @@ class BearerAuthMiddleware:
         if session_id:
             tokens.append(_current_session_id_var.set(session_id))
         try:
+            if scope.get('method') == 'POST' and scope.get('path', '').rstrip('/') == MCP_PATH:
+                body, receive = await _buffered(receive)
+                from starlette.concurrency import run_in_threadpool
+                listing = [m for m in await run_in_threadpool(_jsonrpc_requests, body or b'') if m.get('method') == 'tools/list']
+                why = await run_in_threadpool(tools_list_refusal) if listing else None
+                if why:
+                    from starlette.responses import JSONResponse
+                    refusal = JSONResponse({'jsonrpc': '2.0', 'id': listing[0].get('id'),
+                                            'error': {'code': JSONRPC_UNAUTHORIZED, 'message': why}},
+                                           status_code=401, headers={'WWW-Authenticate': 'Bearer'})
+                    await refusal(scope, receive, send)
+                    return
             await self.app(scope, receive, send)
         finally:
             caller_ip_var.reset(tokens[0])
@@ -270,7 +318,7 @@ def build_asgi_app(database_url: str | None = None, create_schema: bool = True):
     # no Authorization header -- currently authenticates successfully via that
     # cache; not a path to remove without being certain no connected client
     # relies on it).
-    asgi = mcp.http_app(path='/mcp', stateless_http=True)
+    asgi = mcp.http_app(path=MCP_PATH, stateless_http=True)
     return BearerAuthMiddleware(asgi)
 
 

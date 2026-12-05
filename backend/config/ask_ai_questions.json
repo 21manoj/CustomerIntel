@@ -14,6 +14,18 @@
     {"id": "csm-11", "scope": "portfolio", "text": "Which of my accounts have open reviews pending?"},
     {"id": "csm-12", "scope": "portfolio", "text": "Which accounts showed an early-warning label in the most recent scored month?"}
   ],
+  "vpcsm": [
+    {"id": "vpcsm-1", "scope": "portfolio", "text": "Which accounts have the most open reviews needing attention?"},
+    {"id": "vpcsm-2", "scope": "portfolio", "text": "Which accounts showed an early-warning label in the most recent scored month?"},
+    {"id": "vpcsm-3", "scope": "portfolio", "text": "Which accounts have had no new evidence in the most recent scored month?"},
+    {"id": "vpcsm-4", "scope": "portfolio", "text": "Which accounts are currently unclassified?"},
+    {"id": "vpcsm-5", "scope": "portfolio", "text": "Which accounts have the fewest recorded episodes?"},
+    {"id": "vpcsm-6", "scope": "account", "text": "Has there been a champion or executive sponsor change on this account?"},
+    {"id": "vpcsm-7", "scope": "account", "text": "How does this account's leading (behavioral) score compare to its trailing KPI score?"},
+    {"id": "vpcsm-8", "scope": "account", "text": "Has this account had any negative signals in the last 90 days?"},
+    {"id": "vpcsm-9", "scope": "account", "text": "What outcomes have been recorded for this account?"},
+    {"id": "vpcsm-10", "scope": "account", "text": "Is this account's story complete, or are there gaps the evidence can't fill?"}
+  ],
   "cfo": [
     {"id": "cfo-1", "scope": "portfolio", "text": "Which accounts have the lowest retention forecast?"},
     {"id": "cfo-2", "scope": "portfolio", "text": "Which accounts are classified at-risk or unclassified, and what is their combined revenue?"},

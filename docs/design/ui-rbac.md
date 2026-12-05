@@ -2,6 +2,8 @@
 
 *2026-09-06. First UI for CustomerIntel. Decided with the user: one React+TS app with role-based views (not three separate apps); email+password login with RBAC now, SSO/MFA deferred to the governance High list; this design doc before code, matching every other track this session.*
 
+*Updated 2026-11-30: this page listed four roles. The server has five (`admin`, `cro`, `cfo`, `csm`, `vpcsm`; `config/app_api.json` → `roles`), and §3 now says what each may reach. The first build's text is otherwise as written.*
+
 ## 1. What this closes
 
 Every subsystem shipped so far (journeys, playbooks/interventions, Wizard D forecasts, Power-of-1/ROI, Wizard C calibrations, adapters) is reachable only through MCP tools or Bearer-keyed HTTP routes — fine for an AI assistant or a partner integration, useless for a CSM or a CFO who wants to open a browser. This build gives humans a session-authenticated app over the same read/write functions, with role- and tenant-scoped visibility.
@@ -19,14 +21,26 @@ Two independent auth systems, never conflated:
 
 ## 3. RBAC — reuse the columns already on `User`, don't invent a new model
 
-`User.role` (`admin | cro | cfo | csm`), `User.allowed_customer_ids`, `User.allowed_account_ids` already exist, ported in Tier 2A, unused until now.
+`User.role` (`admin | cro | cfo | csm | vpcsm`), `User.allowed_customer_ids`, `User.allowed_account_ids` already exist, ported in Tier 2A, unused until now.
 - `admin` — every account **of its own tenant**, plus Users/Settings (invite, deactivate, change role, playbook + webhook config). A tenant's administrator, never the platform's.
-- `cro` / `cfo` / `csm` — the same tenant scope, fewer powers within it; and, within a tenant, `allowed_account_ids` (NULL = all accounts).
+- `cro` / `cfo` / `csm` / `vpcsm` — the same tenant scope, fewer powers within it; and, within a tenant, `allowed_account_ids` (NULL = all accounts).
+- `vpcsm` — the CS team lead. Added 2026-09-09 beside the CSM scorecard tools, after this first build was written. It passes every route `csm` passes: the Review Queue, and approving, reporting on, reviewing and drafting interventions. With `allowed_account_ids` left unset it works the whole tenant's book, not one CSM's accounts. It is not a finance or admin role: no ROI & Power-of-1 (`cfo` / `cro` / `admin`), no Settings or Calibrations (`admin`).
+
 - **Tenant scope comes from `allowed_customer_ids` only, for every role, and is fail-closed** — NULL or `[]` reaches nothing, not even the user's own tenant. Both creation paths (`create_customer`'s admin user, `users.invite`'s any-role user) write it; revision `0005_user_tenant_scope_backfill` filled in every row that predates them.
 
 > **Corrected 2026-09-08 — this section originally said the opposite, and shipped a live cross-tenant leak.** It read "NULL = every tenant the platform key can see, for a single-tenant deployment this is moot", and `admin` was written as "every tenant". The deployment was never single-tenant, nothing ever populated `allowed_customer_ids`, and `create_customer` gives every new tenant's *own* first user `role='admin'` — so every logged-in user of every tenant could read and act on any other tenant by passing its `customer_id`, up to minting a password-setup token for another tenant's admin. The lesson kept in the code: a role says *what* you may do, a scope says *whose* data you may do it to, and a missing scope is a provisioning gap, never a grant. The only platform-wide identity is the Bearer `MCP_SERVER_API_KEY` (`mcp_server/auth.py`) — a separate mechanism, correct as it stands, and deliberately not reachable by session cookie. If a session-cookie platform-operator role is ever genuinely needed, it must be its own named thing, not an overload of tenant `admin`.
 - A decorator `auth.require_session(role=None)` on every `/app/api/*` route: 401 with no valid session, 403 if `role` is given and doesn't match; the route handler itself applies the account/customer scoping by filtering its query through `current_user().allowed_customer_ids/allowed_account_ids`, the same shape `CustomerApiKey.has_account_access` already does for keys. **The role gate is not the tenant check** — every route naming a `customer_id` also runs it through `http._scoped_cid`/`auth.allows_customer`, and `tests/test_app_api_tenant_isolation.py` fails if a route in `http.ROUTES` has neither an isolation test nor a written exemption. Four admin-only routes (calibrations, playbooks/config, users list, users invite/patch/reset) originally had the role gate and no tenant check at all.
 - Every `/app/api/*` request is a `tool_audit_log` row too (`surface='ui'`, `tool=<route name>`, `key_kind='user'`, a new column-free encoding: `key_prefix` carries `user:<user_id>` since the audit row has no user_id column and adding one is unnecessary for a first build — filterable by that prefix).
+
+What each role reaches, as the code has it. The server refuses every "no"; the front end only decides what to offer (`frontend/src/auth/roles.ts` holds the two role sets it uses).
+
+| | admin | cro | cfo | csm | vpcsm |
+|---|---|---|---|---|---|
+| Portfolio, account page, 3D graph, Interventions list, Activity, Forecast, Ask AI | yes | yes | yes | yes | yes |
+| Approve, report on, review, draft an intervention; the Review Queue | yes | no | no | yes | yes |
+| ROI & Power-of-1, exposure | yes | yes | yes | no | no |
+| Journey Canvas (a front-end gate: the server serves the account's data to every role) | yes | yes | yes | no | no |
+| Settings (users, playbook config), Calibrations | yes | no | no | no | no |
 
 ## 4. The routes — a session-authenticated mirror of the existing service layer, not a new business layer
 
@@ -38,10 +52,10 @@ New `backend/app_api/` package, routes at `/app/api/*`, each handler calling the
 | `GET /app/api/me` | session user + role + scoping | any |
 | `GET /app/api/portfolio?customer_id=` | `journeys.read.list_journeys` + `roi.priorities` + `wizard_d_foresight` latest, merged per row | any |
 | `GET /app/api/accounts/{id}` | `journeys.read.get_journey` (full, not compact) | any, account-scoped |
-| `GET /app/api/interventions`, `POST .../{id}/approve`, `POST .../{id}/report` | `playbooks.governance.*` | any read; csm/admin approve |
+| `GET /app/api/interventions`, `POST .../{id}/approve`, `POST .../{id}/report` (also `/review`, `/draft`) | `playbooks.governance.*` | any read; csm/vpcsm/admin act |
 | `GET /app/api/roi`, `/roi/power-of-1` | `roi.measured` / `roi.power_of_1` | cfo/cro/admin |
 | `GET /app/api/calibrations`, `POST .../{id}/approve|reject` | `wizards.wizard_c_calibration.*` | admin |
-| `GET /app/api/review-queue`, `POST /app/api/review` | `signal_engine.ingest_api.review_queue` / `signal_engine.review.review_signal` | csm/admin |
+| `GET /app/api/review-queue`, `POST /app/api/review` | `signal_engine.ingest_api.review_queue` / `signal_engine.review.review_signal` | csm/vpcsm/admin |
 | `GET/POST /app/api/playbooks/config` | `playbooks.definitions.playbooks_for_customer` / `configure_tenant` | admin |
 | `GET /app/api/users`, `POST /app/api/users` (invite → returns a one-time setup link), `PATCH /app/api/users/{id}` (role/active/scoping), `POST /app/api/users/{id}/reset-password` (returns a fresh one-time link) | new | admin |
 
@@ -64,10 +78,10 @@ Until this change the frontend only ever ran under `npm run dev` on a laptop: th
 Pages, shared shell (nav + role-aware menu):
 - **Login** — email/password, "forgot password" → request-reset.
 - **Portfolio** (default landing for every role) — one row per account: health/arc/state, forecast (basis + range), priority (lens + score), open interventions, revenue. Filters by tenant (admin only) and account status.
-- **Account / Journey Canvas** — the evidence timeline (episodes incl. interventions), phases, arc with citations, forecast block, counterfactual hooks, narrative, open + closed interventions with an approve/report action for csm/admin.
+- **Account / Journey Canvas** — the evidence timeline (episodes incl. interventions), phases, arc with citations, forecast block, counterfactual hooks, narrative, open + closed interventions with an approve/report action for csm/vpcsm/admin.
 - **Interventions** — cross-account queue: proposed (approve), sent (report), closed; stuck/delivery-problem flags surfaced (from `list_interventions`).
 - **ROI & Power-of-1** (cfo/cro/admin) — priorities ranked list, Po1 $/point with its basis chain shown (never a bare number), realized-vs-exposure per playbook.
-- **Review Queue** (csm/admin) — pending signal reviews, accept/reject/reclassify.
+- **Review Queue** (csm/vpcsm/admin) — pending signal reviews, accept/reject/reclassify.
 - **Calibrations** (admin) — Wizard C proposals, evidence, before/after, approve/reject.
 - **Settings** (admin) — Users (invite/role/active/scoping), Playbooks (webhook URL+secret masked, disabled playbooks, automation level, kill switch — `configure_playbooks`), data-origin disclosure banner shown platform-wide (every page footer: `data_origin` label from `origin_block`).
 

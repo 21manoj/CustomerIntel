@@ -68,6 +68,14 @@ def test_no_vertical_and_a_vertical_without_its_own_file_get_the_platform_set():
     assert ask_settings.curated_questions('saas_premium') == base
 
 
+def test_every_role_the_server_accepts_has_suggested_questions():
+    """A role people can hold but Ask AI has no set for shows no suggestions at all: vpcsm did."""
+    from app_api import settings as app_settings
+    base = ask_settings.curated_questions()
+    assert [r for r in app_settings.get('roles') if r not in base] == []
+    assert set(ask_settings.curated_questions('tprm_v1')) >= set(app_settings.get('roles'))
+
+
 def test_a_vertical_file_replaces_only_the_roles_it_lists():
     base = ask_settings.curated_questions()
     own = ask_settings.curated_questions('tprm_v1')

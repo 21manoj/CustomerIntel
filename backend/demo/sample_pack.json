@@ -1,0 +1,21 @@
+{
+  "_doc": "What demo/build_sample_pack.py builds a sample pack from. manifest: the demo manifest (relative to backend/) whose accounts, KPI history, communications and outcomes become the pack; its own file is never edited. vertical: the vertical the pack is checked against (catalog, taxonomy). source_platform: written on every signal and stakeholder row, so loaded rows say where they came from. contract_term_days: contract_start is set this many days before each account's renewal_date. extra_contacts: people a CRM contacts export would hold beyond the champion, executive sponsor and CSM the accounts file already names (the loader creates those three and skips a repeated name); keyed by source_account_id, with roles from the vertical's story arcs. All names are fictional.",
+  "manifest": "demo/manifests/fernwood_analytics_portfolio.json",
+  "vertical": "saas_premium",
+  "source_platform": "sample_export",
+  "contract_term_days": 365,
+  "extra_contacts": {
+    "LEDGERCO": [
+      {"name": "Priya Natarajan", "title": "Finance Controller", "role": "budget_approver", "influence_score": 0.8, "department": "Finance"},
+      {"name": "Owen Fitch", "title": "IT Administrator", "role": "technical_lead", "influence_score": 0.4, "department": "IT"}
+    ],
+    "NORTHFIELD": [
+      {"name": "Kofi Mensah", "title": "VP Engineering", "role": "decision_maker", "influence_score": 0.85, "department": "Engineering"},
+      {"name": "Dana Whitaker", "title": "Platform Administrator", "role": "technical_lead", "influence_score": 0.45, "department": "IT"}
+    ],
+    "PRACTEON": [
+      {"name": "Lena Kovac", "title": "Chief Financial Officer", "role": "budget_approver", "influence_score": 0.9, "department": "Finance"},
+      {"name": "Mateo Silva", "title": "Operations Analyst", "role": "technical_lead", "influence_score": 0.3, "department": "Operations"}
+    ]
+  }
+}

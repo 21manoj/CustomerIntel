@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { EXECUTIVE_ROLES, WORKING_ROLES } from '../auth/roles'
 
 // `roles`, when present, restricts the link to those SessionUser.role values (checked against the
 // logged-in user below) — omit it for a link every role should see. Generic on purpose: other pages
@@ -9,8 +10,8 @@ const NAV_ITEMS: { to: string; label: string; roles?: string[] }[] = [
   { to: '/ask', label: 'Ask AI' },
   { to: '/interventions', label: 'Interventions' },
   { to: '/activity', label: 'Activity' },
-  { to: '/review-queue', label: 'Review Queue', roles: ['csm', 'admin'] },
-  { to: '/roi', label: 'ROI & Power-of-1', roles: ['cfo', 'cro', 'admin'] },
+  { to: '/review-queue', label: 'Review Queue', roles: WORKING_ROLES },
+  { to: '/roi', label: 'ROI & Power-of-1', roles: EXECUTIVE_ROLES },
   { to: '/settings', label: 'Settings', roles: ['admin'] },
   { to: '/calibrations', label: 'Calibrations', roles: ['admin'] },
   // Account/Journey Canvas — added as its own page lands.

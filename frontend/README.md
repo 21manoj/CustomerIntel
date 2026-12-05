@@ -1,6 +1,6 @@
 # frontend — the CustomerIntel browser app
 
-React + TypeScript + Vite + Tailwind. One app, role-aware views (admin / cro / cfo / csm).
+React + TypeScript + Vite + Tailwind. One app, role-aware views (admin / cro / cfo / csm / vpcsm).
 Design and route table: `docs/design/ui-rbac.md`.
 
 ## Develop
